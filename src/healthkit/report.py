@@ -36,6 +36,9 @@ class Report:
     tails: dict[str, list[str]] = field(default_factory=dict)  # their last output lines
     approvals: list[str] = field(default_factory=list)
     fix_targets: list[str] = field(default_factory=list)  # scan: its folders; else the files
+    # review: lines the fix command would also change, off the changed lines
+    # (slice 029: ruff fixes whole files; it once rewrote 154 untouched lines).
+    fix_reach: int = 0
     # What review hid on your lines (slice 025): ("allowed" with its reason, or "baselined").
     hidden: list[tuple[str, Finding, str]] = field(default_factory=list)
 
@@ -58,6 +61,11 @@ def _fold(report: Report) -> tuple[list[Finding], str | None]:
         f" (and {len(targets) - _NAMED} more)" if len(targets) > _NAMED else ""
     )
     line = f"style: {len(style)} finding(s), {counts}, in {len(files)} file(s). Fix: {_FIX} {named}"
+    if report.fix_reach:
+        line += (
+            f" (careful: it fixes whole files, so it also changes {report.fix_reach} line(s) "
+            "you did not change; preview with --diff first)"
+        )
     if report.command != "scan":
         return report.problems, line
     return [f for f in report.problems if f not in style], line

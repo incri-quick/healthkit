@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -26,6 +27,7 @@ ADVISORY = {"C901"}
 # all 17 in the school project were SQLAlchemy forward references, resolved at runtime.
 QUOTED = " (inside a quoted type: often a forward reference resolved at runtime)"
 _BATCH = 200  # keep each command line short (Windows limit)
+_HUNK = re.compile(r"^@@ -(?P<start>\d+)")  # a diff hunk; its first number is the old line
 
 
 def run(root: Path, files: list[str]) -> list[Finding]:
@@ -85,9 +87,47 @@ def _to_finding(root: Path, item: dict) -> Finding:
         line=line,
         message=item["message"] + (QUOTED if quoted else ""),
         advisory=quoted or item["code"] in ADVISORY,
-        # A function-level finding covers the function: an edit inside it shows it.
-        end_line=_function_end(root / path, line) if item["code"] in ADVISORY else 0,
+        end_line=_end_line(root / path, item),
     )
+
+
+def _end_line(file: Path, item: dict) -> int:
+    """A finding about a whole thing covers the whole thing, so an edit anywhere inside it
+    shows it: a function (C901, slice 013), an import block (I001, slice 029: a branch that
+    unsorted a block below its first line was never told; ruff gives the block's end)."""
+    if item["code"] in ADVISORY:
+        return _function_end(file, item["location"]["row"])
+    return item["end_location"]["row"] if item["code"] == "I001" else 0
+
+
+def untouched_fixes(root: Path, files: list[str], changed: dict[str, set[int]]) -> int:
+    """How many lines the style fix command would change that the branch did not (slice
+    029). Measured: ruff fixes whole files, and its own `--diff` names exactly the lines it
+    would change (none in an `__init__.py`, whose unused imports it keeps). Counting
+    findings instead was wrong three ways (a fresh agent's log, 2026-12-04)."""
+    args = [*COMMAND, "check", "--isolated", "--no-cache", "--select", "I001,F401"]
+    try:
+        result = subprocess.run(  # noqa: S603 - argument list, no shell
+            [*args, "--fix", "--diff", *files], cwd=root, capture_output=True, check=False
+        )
+    except FileNotFoundError:
+        return 0  # a hint only: the review itself already ran ruff
+    if result.returncode not in (0, 1):
+        return 0
+    count, path, line = 0, "", 0
+    for text in result.stdout.decode("utf-8", "replace").splitlines():
+        if text.startswith("--- "):  # the file, as named on the command line
+            path = text[4:].strip().replace("\\", "/")
+        elif text.startswith("+++ "):
+            continue
+        elif hunk := _HUNK.match(text):
+            line = int(hunk["start"])
+        elif text.startswith("-"):  # a line of the file as it is now, changed by the fix
+            count += line not in changed.get(path, set())
+            line += 1
+        elif text.startswith(" "):
+            line += 1
+    return count
 
 
 def in_quotes(file: Path, line: int, column: int) -> bool:

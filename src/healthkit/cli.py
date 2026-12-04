@@ -125,7 +125,10 @@ def _review(cwd: Path, base: str, fmt: str = "text", *, working_tree: bool = Fal
     code = 2 if run.failed else 1 if new else 3 if approvals else 0
     result = report.Report("review", code, parts, problems, advisory, failed_checks)
     result.tails, result.approvals = project.tails, approvals
-    result.hidden = _hidden(settings, on_changed_lines, remembered)
+    result.hidden, result.fix_reach = (
+        _hidden(settings, on_changed_lines, remembered),
+        _fix_reach(root, problems, changed),
+    )
     return report.emit(result, fmt)
 
 
@@ -159,6 +162,13 @@ def _against_baseline(
 
 def _place(finding: Finding) -> tuple[str, int, str, str]:
     return finding.path, finding.line, finding.tool, finding.rule
+
+
+def _fix_reach(root: Path, problems: list[Finding], changed: dict[str, set[int]]) -> int:
+    """Lines the printed fix command would change off your lines (slice 029): ruff fixes
+    whole files, so ruff's own preview of the files it names is counted, exactly."""
+    named = sorted({f.path for f in problems if f.tool == "ruff" and f.rule in report.STYLE})
+    return ruff.untouched_fixes(root, named, changed) if named else 0
 
 
 def _hidden(

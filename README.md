@@ -69,7 +69,11 @@ Exit codes are the same in every format. Machine formats are always UTF-8.
 - `style: N finding(s) ... Fix: <command>`: import order and unused imports. In `scan`
   they are counted on this one line instead of one line each (they were half or more of
   every scan measured); in `review` they are also listed one by one. Run the printed
-  command to fix them all; `--format json` lists each one.
+  command to fix them all; `--format json` lists each one. The command fixes **whole
+  files** (ruff cannot fix a range of lines). When it would also change lines you did not
+  touch, `review` counts them from ruff's own preview and says so
+  (`careful: ... also changes N line(s) you did not change`): add `--diff` to the command
+  to see the change before making it, and keep unrelated edits out of your branch.
 - `worth a look: ...`: a hint, about half of these are real. It never fails the run. An
   "undefined name" inside a quoted type (`Mapped["User"]`) is a hint: usually a forward
   reference the framework resolves at runtime.
